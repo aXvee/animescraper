@@ -1,0 +1,11 @@
+
+docker run --rm -it \
+  -v "/mnt/d/Downloads/animeunity:/app/Downloads" \
+  animeunity-downloader anime_downloader.py \
+https://www.animeunity.so/anime/4304-tokyo-revengers-christmas-showdown/67990 --start 1 --end 13
+
+
+  docker run --rm -it \
+  -v "$(pwd)/URLs.txt:/app/URLs.txt" \
+  -v "/mnt/d/Downloads/animeunity:/app/Downloads" \
+  animeunity-downloader
