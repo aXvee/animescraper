@@ -1,4 +1,3 @@
-# Dockerfile per AnimeUnityDownloader (tool da riga di comando, nessuna porta esposta)
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -7,23 +6,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Installa prima le dipendenze per sfruttare la cache dei layer
 COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+RUN pip install -r requirements.txt
 
-# Copia il codice del progetto
-COPY . .
+COPY animescraper ./animescraper
 
-# Utente non root + cartella di destinazione dei download
-RUN useradd --create-home appuser \
+RUN useradd --create-home scraper \
     && mkdir -p /downloads \
-    && chown -R appuser /app /downloads
-USER appuser
+    && chown -R scraper /app /downloads
+USER scraper
 
-# I file scaricati finiscono in /downloads/Downloads (vedi --custom-path)
+# I file finiscono in /downloads/Downloads/<titolo>
 VOLUME ["/downloads"]
 
-# Con ENTRYPOINT puoi passare gli argomenti direttamente a docker run.
-# Default: batch download da URLs.txt, salvando nel volume /downloads
-ENTRYPOINT ["python3"]
-CMD ["main.py", "--custom-path", "/downloads"]
+# Gli argomenti di `docker run` vanno direttamente al programma.
+# Senza URL scarica tutto quello che c'è in /app/URLs.txt.
+ENTRYPOINT ["python3", "-m", "animescraper", "--custom-path", "/downloads"]
