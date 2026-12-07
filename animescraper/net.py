@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -38,32 +39,54 @@ def redact(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{parts.path}"
 
 
+class AccessDenied(Exception):
+    """Il sito rifiuta le richieste da questo indirizzo IP."""
+
+
+def _ip_banned(body: str) -> bool:
+    """Riconosce l'errore 1006 di Cloudflare, sia in testo semplice sia in HTML."""
+    return re.search(r"(?i)error\W[^0-9]{0,60}1006\b", body) is not None
+
+
+def _deny_if_blocked(status: int, body: str, url: str) -> None:
+    """Solleva AccessDenied se la risposta è un blocco di Cloudflare."""
+    if status != httpx.codes.FORBIDDEN:
+        return
+    if _ip_banned(body):
+        raise AccessDenied(
+            f"{redact(url)}: il sito ha bloccato il tuo indirizzo IP "
+            "(Cloudflare, errore 1006). Riprova più tardi.",
+        )
+    raise AccessDenied(f"{redact(url)}: il sito rifiuta l'accesso (HTTP 403).")
+
+
 def get_html(url: str) -> tuple[str, str]:
     """Scarica una pagina e restituisce (url finale, html).
 
-    Se il sito risponde 403 riprova con cloudscraper, che supera la verifica
-    anti-bot di Cloudflare.
+    Se il sito risponde 403 con una verifica anti-bot di Cloudflare riprova con
+    cloudscraper. Se l'indirizzo IP è bloccato, o anche cloudscraper riceve 403,
+    solleva AccessDenied.
     """
     time.sleep(random.uniform(0.5, 2.0))  # noqa: S311
-    try:
-        response = httpx.get(
-            url,
-            headers=browser_headers(),
-            timeout=settings.PAGE_TIMEOUT,
-            follow_redirects=True,
-        )
-        response.raise_for_status()
-    except httpx.HTTPStatusError as error:
-        if error.response.status_code != httpx.codes.FORBIDDEN:
-            raise
+    response = httpx.get(
+        url,
+        headers=browser_headers(),
+        timeout=settings.PAGE_TIMEOUT,
+        follow_redirects=True,
+    )
+    if response.status_code == httpx.codes.FORBIDDEN:
+        if _ip_banned(response.text):
+            _deny_if_blocked(response.status_code, response.text, url)
         log.warning("%s ha risposto 403, riprovo con cloudscraper", redact(url))
         session = cloudscraper.create_scraper(
             browser={"browser": "firefox", "platform": "darwin", "desktop": True},
         )
         fallback = session.get(url, headers=browser_headers(), timeout=settings.PAGE_TIMEOUT)
+        _deny_if_blocked(fallback.status_code, fallback.text, url)
         fallback.raise_for_status()
         return fallback.url, fallback.text
 
+    response.raise_for_status()
     return str(response.url), response.text
 
 
@@ -89,8 +112,11 @@ class JsonApi:
         """GET di ``path``; riprova su errori di rete, 429 e 5xx."""
         for attempt in range(1, settings.API_ATTEMPTS + 1):
             async with self._slots:
+                # Pausa tra le chiamate, per non sovraccaricare il sito.
+                await asyncio.sleep(random.uniform(*settings.API_PAUSE))  # noqa: S311
                 try:
                     response = await self._client.get(path, params=params or None)
+                    _deny_if_blocked(response.status_code, response.text, str(response.url))
                     response.raise_for_status()
                     return response.json()
                 except httpx.HTTPStatusError as error:

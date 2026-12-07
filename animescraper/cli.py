@@ -18,7 +18,7 @@ from rich.console import Console
 
 from animescraper import __version__, settings
 from animescraper.catalog import Selection, build_queue, parse_show
-from animescraper.net import get_html
+from animescraper.net import AccessDenied, get_html
 from animescraper.transfer import download_all
 
 log = logging.getLogger("animescraper")
@@ -103,12 +103,16 @@ def run() -> None:
     Console().clear()
     args = arguments()
 
-    if args.url:
-        wanted = Selection(
-            numbers=episode_numbers(args.episodes), start=args.start, end=args.end,
-        )
-        asyncio.run(grab(args.url, wanted, args.custom_path))
-    elif args.start or args.end or args.episodes:
-        sys.exit("--start, --end ed --episodes richiedono un URL")
-    else:
-        asyncio.run(grab_queue_file(args.custom_path))
+    try:
+        if args.url:
+            wanted = Selection(
+                numbers=episode_numbers(args.episodes), start=args.start, end=args.end,
+            )
+            asyncio.run(grab(args.url, wanted, args.custom_path))
+        elif args.start or args.end or args.episodes:
+            sys.exit("--start, --end ed --episodes richiedono un URL")
+        else:
+            asyncio.run(grab_queue_file(args.custom_path))
+    except AccessDenied as denied:
+        log.error("%s", denied)
+        sys.exit(1)
