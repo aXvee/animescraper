@@ -50,9 +50,8 @@ def prepare_cloudscraper_session() -> CloudScraper:
             "desktop": True,
         },
     )
-
-    # Disable SSL verification
-    scraper.verify = False
+    # Keep SSL verification on: cloudscraper's SSL context checks hostnames, so
+    # setting ``verify = False`` makes every request fail with a ValueError.
     return scraper
 
 
@@ -61,7 +60,7 @@ def fetch_page_cloudflare(url: str, timeout: int = 10) -> BeautifulSoup:
     # Add random delay to avoid bot detection
     add_random_delay()
 
-    # Create a cloudscraper session with SSL verification disabled
+    # Create a cloudscraper session
     scraper = prepare_cloudscraper_session()
 
     # Get headers and update them

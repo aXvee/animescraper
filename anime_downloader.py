@@ -21,15 +21,14 @@ import requests
 from rich.live import Live
 
 from src.config import parse_arguments, prepare_headers
-from src.crawler.crawler import Crawler
-from src.crawler.crawler_utils import extract_download_link
+from src.crawler.crawler import Crawler, extract_page_data
 from src.download_utils import (
     get_episode_filename,
     run_in_parallel,
     save_file_with_progress,
 )
 from src.file_utils import create_download_directory
-from src.general_utils import clear_terminal, fetch_page, fetch_page_httpx
+from src.general_utils import clear_terminal, fetch_page_httpx
 from src.progress_utils import create_progress_bar, create_progress_table
 
 
@@ -82,7 +81,9 @@ def download_episode(
                 raise
 
         else:
-            filename = get_episode_filename(download_link)
+            # The AnimeUnity endpoint redirects to the file URL, whose
+            # ``filename`` query parameter holds the episode's file name.
+            filename = get_episode_filename(response.url)
             if not filename:
                 raise ValueError("Could not determine the episode filename")
 
@@ -92,30 +93,15 @@ def download_episode(
             break
 
 
-def process_video_url(video_url: str, download_path: str, task_info: tuple) -> None:
-    """Process an embed URL to extract episode download links."""
-    if not video_url:
-        raise ValueError("No video URL was returned for this episode")
-
-    logging.info("Processing video URL: %s", video_url)
-    soup = fetch_page(video_url)
-    logging.info("Fetched video page; searching for its download link")
-    script_items = soup.find_all("script")
-    download_link = extract_download_link(script_items, video_url)
-    if not download_link:
-        raise ValueError("No download link was found in the video page")
-
-    logging.info("Found episode download link; starting transfer")
-    download_episode(download_link, download_path, task_info)
-
-
-def download_anime(anime_name: str, video_urls: list[str], download_path: str) -> None:
-    """Download episodes of a specified anime from provided video URLs."""
+def download_anime(
+    anime_name: str, download_urls: list[str], download_path: str,
+) -> None:
+    """Download the queued episodes of an anime from their download URLs."""
     job_progress = create_progress_bar()
     progress_table = create_progress_table(anime_name, job_progress)
 
     with Live(progress_table, refresh_per_second=10):
-        run_in_parallel(process_video_url, video_urls, job_progress, download_path)
+        run_in_parallel(download_episode, download_urls, job_progress, download_path)
 
 
 async def process_anime_download(
@@ -129,7 +115,7 @@ async def process_anime_download(
     logging.info("Fetching anime page")
     soup = fetch_page_httpx(url)
     crawler = Crawler(
-        url=url,
+        page_data=extract_page_data(soup),
         start_episode=start_episode,
         end_episode=end_episode,
         episodes=episodes,
@@ -141,10 +127,10 @@ async def process_anime_download(
     logging.info("Anime identified as %r", anime_name)
     download_path = create_download_directory(anime_name, custom_path=custom_path)
     logging.info("Download directory: %s", download_path)
-    logging.info("Collecting episode video URLs")
-    video_urls = await crawler.collect_video_urls()
-    logging.info("Collected %d episode video URL(s)", len(video_urls))
-    download_anime(anime_name, video_urls, download_path)
+    logging.info("Collecting episode download URLs")
+    download_urls = await crawler.collect_download_urls()
+    logging.info("Queued %d episode(s) for download", len(download_urls))
+    download_anime(anime_name, download_urls, download_path)
 
 
 def parse_episodes_list(episodes_raw: list[str] | None) -> list[int] | None:

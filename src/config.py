@@ -19,15 +19,13 @@ URLS_FILE = "URLs.txt"         # The file containing URLs to process.
 # ============================
 # Regex Patterns
 # ============================
-# Regex patterns to extract download URL and the anime name
-DOWNLOAD_LINK_PATTERN = r"window\.downloadUrl\s*=\s*'(https?:\/\/[^\s']+)'"
+# Regex pattern to extract the anime name from its URL
 ANIME_NAME_PATTERN = r"/anime/\d+-(.+)$"
 
 # ============================
 # Download Settings
 # ============================
 TASK_COLOR = "cyan"   # The color to be used for task-related messages.
-BATCH_SIZE = 120      # The maximum number of episodes the API allows per request.
 CRAWLER_WORKERS = 8   # The maximum number of worker threads for crawling tasks.
 DOWNLOAD_WORKERS = 2  # The maximum number of worker threads for downloading tasks.
 

@@ -1,89 +1,104 @@
 """Module for automating the process of scraping anime videos based on episode ranges.
 
-Utilities functions to crawl anime websites, retrieve episode information, and collect
-video URLs for each episode.
+AnimeUnity pages are rendered with Inertia: the anime/episode page embeds a JSON
+``data-page`` payload with the anime id. Every episode video exposes a download
+endpoint (``/episode-videos/{video}/download?quality=N``) that redirects to the
+direct MP4 file, so the crawler collects those URLs and hands them to the download
+queue.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import TYPE_CHECKING
-
-import httpx
+from urllib.parse import urlparse
 
 from src.config import (
     ANIME_NAME_PATTERN,
-    BATCH_SIZE,
     CRAWLER_WORKERS,
     prepare_headers,
 )
 
 from .crawler_utils import (
     episode_in_range,
-    extract_host_domain,
     extract_name_from_title_tag,
     fetch_with_retries,
     validate_episode_range,
-    validate_url,
 )
 
 if TYPE_CHECKING:
-    from requests import BeautifulSoup
+    from bs4 import BeautifulSoup
 
-HEADERS = prepare_headers()
+HEADERS = {**prepare_headers(), "Accept": "application/json"}
 
 
-def _safe_float(value: str) -> float | None:
-    """Convert a string to float, returning None if conversion fails."""
-    try:
-        return float(value)
+def extract_page_data(soup: BeautifulSoup) -> dict:
+    """Return the Inertia ``data-page`` JSON payload embedded in an AnimeUnity page."""
+    container = soup.find(attrs={"data-page": True})
+    if container is None:
+        raise ValueError("The page has no Inertia data-page payload")
 
-    except (ValueError, TypeError):
-        return None
+    return json.loads(container["data-page"])
 
 
 class Crawler:
     """class responsible for crawling an anime.
 
-    Extract episode IDs, generate embed URLs, and retrieve video URLs for a specified
-    range of episodes.
+    Read the episode list from the AnimeUnity API and build, for each selected
+    episode, the URL of its download endpoint.
     """
 
     def __init__(
         self,
-        url: str,
+        page_data: dict,
         start_episode: int | None,
         end_episode: int | None,
         episodes: list[int] | None = None,
     ) -> None:
-        """Initialize the crawler."""
-        self.host_domain = extract_host_domain(url)
-        self.api_url = self._generate_api_url(url)
-        self.num_episodes = self._get_num_episodes()
+        """Initialize the crawler from the page's Inertia payload."""
+        props = page_data["props"]
+        parsed = urlparse(props["ziggy"]["location"])
+        self.base_url = f"{parsed.scheme}://{parsed.netloc}"
+        self.anime_id = props["anime"]["id"]
+        self.preferred_language = (props.get("video") or {}).get("language")
         self.start_episode = start_episode
         self.end_episode = end_episode
         self.episodes = episodes
         self.semaphore = asyncio.Semaphore(CRAWLER_WORKERS)
 
-    async def collect_video_urls(self) -> list[str]:
-        """Collect a list of video URLs by concurrently fetching each embed URL."""
-        episode_ids = await self._collect_episode_ids()
-        embed_urls = self._generate_episode_embed_urls(episode_ids)
+    async def collect_download_urls(self) -> list[str]:
+        """Collect the download URL of every selected episode, in episode order."""
+        episodes = await self._get_all_episodes()
+        selected = self._filter_episodes(episodes)
+        logging.info("Selected %d of %d episode(s)", len(selected), len(episodes))
 
-        for embed_url in embed_urls:
-            logging.info("URL episodio: %s", embed_url)
+        results = await asyncio.gather(
+            *(self._get_download_url(episode) for episode in selected),
+        )
 
-        tasks = [self._get_video_url(embed_url) for embed_url in embed_urls]
-        return await asyncio.gather(*tasks)
+        download_urls = []
+        for episode, url in zip(selected, results):
+            if url is None:
+                logging.warning("Episode %s has no downloadable video", episode["number"])
+                continue
+            logging.info("Episode %s queued: %s", episode["number"], url)
+            download_urls.append(url)
+
+        return download_urls
 
     # Static methods
     @staticmethod
     def extract_anime_name(soup: BeautifulSoup, url: str | None = None) -> str | None:
         """Extract the anime name from the provided BeautifulSoup object."""
         try:
-            # First try the original method
+            try:
+                return extract_page_data(soup)["props"]["anime"]["title"].strip()
+            except (ValueError, KeyError, TypeError):
+                pass
+
             title_container = soup.find("h1", {"class": "title"})
             if title_container is not None:
                 return title_container.get_text().strip()
@@ -114,101 +129,83 @@ class Crawler:
         return None
 
     # Private methods
-    def _get_num_episodes(self, timeout: int = 10) -> int:
-        """Retrieve total number of episodes for the selected media."""
-        response = httpx.get(
-            url=self.api_url,
-            headers=HEADERS,
-            timeout=timeout,
-        )
-        response.raise_for_status()
-        response_json = response.json()
-        return response_json["episodes_count"]
-
-    def _generate_api_url(self, url: str) -> str | None:
-        """Generate the API URL based on the provided base URL."""
-        validated_url = validate_url(url)
-        escaped_host_domain = re.escape(self.host_domain)
-        match = re.match(
-            rf"https://{escaped_host_domain}/anime/(\d+-[^/]+)",
-            validated_url,
-        )
-
-        if match:
-            anime_id = match.group(1)
-            return f"https://{self.host_domain}/info_api/{anime_id}"
-
-        logging.error("URL format is incorrect.")
-        return None
-
-    async def _get_episode_ids(self) -> list[tuple[int, str]] | None:
-        """Fetch the IDs of all the episodes from an API."""
-        episode_api_url = f"{self.api_url}/0"
-        all_episode_infos = []
-        start_range = 0
-        end_range = self.num_episodes + 1
-
-        # To avoid request failures with very long series, we split the requests into
-        # batches of size <= BATCH_SIZE (120).
-        for batch_start in range(start_range, end_range, BATCH_SIZE):
-            batch_end = min(batch_start + BATCH_SIZE - 1, end_range)
-            params = {
-                "start_range": batch_start,
-                "end_range": batch_end,
-            }
-
-            # Perform the API request with retries and concurrency control
-            response = await fetch_with_retries(
-                episode_api_url,
-                self.semaphore,
-                headers=HEADERS,
-                params=params,
-            )
-
-            # Extract the list of episodes from the API response
-            if response:
-                response_json = response.json()
-                episode_infos = response_json.get("episodes", [])
-                all_episode_infos.extend(episode_infos)
-
-        return [(info["id"], info["number"]) for info in all_episode_infos]
-
-    async def _collect_episode_ids(self) -> list[str]:
-        """Retrieve a list of episode IDs from a given URL."""
-        episodes = await self._get_episode_ids()
-        if self.episodes:
-            episodes_set = {float(episode) for episode in self.episodes}
-            return [
-                episode[0]
-                for episode in episodes
-                if _safe_float(episode[1]) in episodes_set
-            ]
-
-        validate_episode_range(self.start_episode, self.end_episode, self.num_episodes)
-        episodes = await self._get_episode_ids()
-
-        return [
-            episode[0]
-            for episode in episodes
-            if episode_in_range(episode[1], self.start_episode, self.end_episode)
-        ]
-
-    def _generate_episode_embed_urls(self, episode_ids: str) -> list[str]:
-        """Generate a list of embed URLs for a series of episodes."""
-        return [
-            f"https://{self.host_domain}/embed-url/{episode_id}"
-            for episode_id in episode_ids
-        ]
-
-    async def _get_video_url(self, embed_url: str) -> str | None:
-        """Fetch the video URL from an embed URL."""
+    async def _fetch_json(self, url: str, params: dict | None = None) -> dict | list:
         response = await fetch_with_retries(
-            embed_url,
+            url,
             self.semaphore,
             headers=HEADERS,
+            params=params,
         )
+        return response.json()
 
-        if response:
-            return response.text.strip()
+    async def _get_all_episodes(self) -> list[dict]:
+        """Fetch every episode of the anime; the API returns them in tabs."""
+        api_url = f"{self.base_url}/api/anime/{self.anime_id}/episodes"
+        first = await self._fetch_json(api_url, {"start": 1})
+        episodes = list(first["episodes"])
+        tab_size = first.get("tab_size") or 120
+        total = first.get("total") or 0
 
-        return None
+        starts = range(first["start"] + tab_size, total + 1, tab_size)
+        pages = await asyncio.gather(
+            *(self._fetch_json(api_url, {"start": start}) for start in starts),
+        )
+        for page in pages:
+            episodes.extend(page["episodes"])
+
+        return episodes
+
+    def _filter_episodes(self, episodes: list[dict]) -> list[dict]:
+        """Keep only the episodes requested with --episodes or --start/--end."""
+        if self.episodes:
+            wanted = {float(episode) for episode in self.episodes}
+            return [
+                episode for episode in episodes
+                if float(episode["seq_number_start"]) in wanted
+            ]
+
+        last_episode = max(
+            (
+                episode["seq_number_end"] or episode["seq_number_start"]
+                for episode in episodes
+            ),
+            default=0,
+        )
+        validate_episode_range(self.start_episode, self.end_episode, last_episode)
+        return [
+            episode for episode in episodes
+            if episode_in_range(
+                str(episode["seq_number_start"]),
+                self.start_episode,
+                self.end_episode,
+            )
+        ]
+
+    def _pick_video(self, episode: dict) -> dict | None:
+        """Choose the episode's video, preferring the language of the given page."""
+        videos = [video for video in episode["videos"] if not video.get("is_hidden")]
+        for video in videos:
+            if video.get("language") == self.preferred_language:
+                return video
+        return videos[0] if videos else None
+
+    async def _get_download_url(self, episode: dict) -> str | None:
+        """Return the download URL of the episode's video at its best quality."""
+        video = self._pick_video(episode)
+        if video is None:
+            return None
+
+        downloads = await self._fetch_json(
+            f"{self.base_url}/api/episodes/{episode['id']}/downloads",
+        )
+        renditions = next(
+            (item["renditions"] for item in downloads if item["id"] == video["id"]),
+            [],
+        )
+        if not renditions:
+            return None
+
+        quality = max(rendition["quality"] for rendition in renditions)
+        return (
+            f"{self.base_url}/episode-videos/{video['id']}/download?quality={quality}"
+        )

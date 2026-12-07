@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
-import re
 import sys
 from asyncio import Semaphore
 from typing import TYPE_CHECKING
@@ -19,7 +18,6 @@ import httpx
 
 from src.config import (
     BASE_HEADERS,
-    DOWNLOAD_LINK_PATTERN,
     prepare_headers,
 )
 
@@ -198,15 +196,3 @@ async def fetch_with_retries(
 
     raise RuntimeError("Request retry loop exited unexpectedly")
 
-
-def extract_download_link(script_items: list, video_url: str) -> str | None:
-    """Extract the download URL from a list of script items."""
-    logging.debug("Searching %d script elements for a download link", len(script_items))
-    for item in script_items:
-        match = re.search(DOWNLOAD_LINK_PATTERN, item.text)
-        if match:
-            return match.group(1)
-
-    # Return None if no download link is found
-    logging.error("Could not extract a download link from video page %s", video_url)
-    return None
