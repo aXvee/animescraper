@@ -56,6 +56,51 @@ docker run --rm -it -v "$PWD/out:/downloads" animescraper <url> --start 1 --end 
 docker run --rm -it -v "$PWD/URLs.txt:/app/URLs.txt" -v "$PWD/out:/downloads" animescraper
 ```
 
+Con il cookie di Cloudflare (vedi sotto) aggiungi `--env-file .env`:
+
+```bash
+docker run --rm -it --env-file .env -v "$PWD/out:/downloads" animescraper <url>
+```
+
+Tra una chiamata al sito e l'altra il programma aspetta 2-4 secondi a caso, per
+non farsi limitare da Cloudflare. Si cambia con `ANIMESCRAPER_PAUSE` (in `.env` o
+con `-e`): `3` per una pausa fissa, `2-4` per una casuale tra 2 e 4 secondi.
+
+## Se Cloudflare blocca le richieste (HTTP 403)
+
+Il programma si presenta come un browser vero, ma se il sito chiede la verifica
+di Cloudflare ("Just a moment...") servono il cookie e lo user-agent del tuo
+browser:
+
+1. Apri il sito nel browser e aspetta che la pagina si carichi.
+2. Premi F12 e apri la scheda **Rete** (Network), poi ricarica la pagina (F5).
+3. Clicca la prima richiesta della lista (la pagina stessa) e, in
+   **Intestazioni della richiesta** (Request Headers), copia:
+   - il valore di `Cookie` (tutta la riga), oppure solo `cf_clearance=...`;
+   - il valore di `User-Agent`.
+4. Copia `.env.example` in `.env` e incolla i due valori:
+
+   ```
+   ANIMESCRAPER_COOKIE=cf_clearance=...
+   ANIMESCRAPER_USER_AGENT=Mozilla/5.0 ...
+   ```
+
+   Senza Docker: `export ANIMESCRAPER_COOKIE='...'` e
+   `export ANIMESCRAPER_USER_AGENT='...'` prima di avviare il programma.
+
+Il cookie vale solo con lo stesso user-agent e lo stesso indirizzo IP del
+browser. Controlla l'IP del browser aprendo `https://<sito>/cdn-cgi/trace`
+(riga `ip=`): se è IPv6 (contiene `:`), con Docker Desktop aggiungi
+`--network host`, altrimenti il container esce in IPv4 con un indirizzo diverso:
+
+```bash
+docker run --rm -it --network host --env-file .env -v "$PWD/out:/downloads" animescraper <url>
+```
+
+Il cookie scade dopo qualche ora o giorno: quando il programma torna a dare
+403, ripeti i passi. Il cookie dà accesso al sito a nome tuo: tienilo in `.env`
+(ignorato da git) e non condividerlo.
+
 ## Licenza e crediti
 
 Basato su [AnimeUnityDownloader](https://github.com/Lysagxra/AnimeUnityDownloader)

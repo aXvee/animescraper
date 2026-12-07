@@ -1,13 +1,31 @@
+# Da lanciare nella cartella del progetto.
+# Cookie, user-agent e pausa tra le richieste stanno in .env (modello: .env.example).
+# --network host: il container esce in IPv6 come Firefox, l'IP a cui è legato il cookie.
+
+# Da rifare solo quando cambia il codice (non serve se cambi solo .env)
 docker build -t animescraper .
 
 # Una serie, episodi 1-13
-docker run --rm -it \
+docker run --rm -it --network host --env-file .env \
   -v "/mnt/d/Downloads/animeunity:/downloads/Downloads" \
   animescraper \
   https://animeunity.cv/anime/4304-tokyo-revengers-christmas-showdown --start 1 --end 13
 
 # Tutte le serie elencate in URLs.txt
-docker run --rm -it \
+docker run --rm -it --network host --env-file .env \
   -v "$(pwd)/URLs.txt:/app/URLs.txt" \
   -v "/mnt/d/Downloads/animeunity:/downloads/Downloads" \
   animescraper
+
+# Pausa diversa solo per questa volta, senza toccare .env
+# (-e vince su --env-file)
+docker run --rm -it --network host --env-file .env -e ANIMESCRAPER_PAUSE=5-10 \
+  -v "/mnt/d/Downloads/animeunity:/downloads/Downloads" \
+  animescraper \
+  https://animeunity.cv/anime/4304-tokyo-revengers-christmas-showdown
+
+
+https://animeunity.cv/cdn-cgi/trace
+# Se compare "Cloudflare chiede di nuovo la verifica": il cookie è scaduto.
+# Apri il sito in Firefox, F12 > Rete > F5 > prima richiesta > Intestazioni
+# della richiesta, copia cf_clearance=... e sostituiscilo in .env. Niente rebuild.

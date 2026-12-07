@@ -11,7 +11,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+from curl_cffi import requests as curl
+from curl_cffi.requests.exceptions import RequestException
 from rich.live import Live
 from rich.panel import Panel
 from rich.progress import (
@@ -24,14 +25,14 @@ from rich.progress import (
 )
 
 from animescraper import settings
-from animescraper.net import browser_headers, redact
+from animescraper.net import IMPERSONATE, browser_headers, redact
 
 log = logging.getLogger(__name__)
 
 
-def file_name_for(response: httpx.Response, label: str) -> str:
+def file_name_for(response: curl.Response, label: str) -> str:
     """Nome del file: dal parametro ``filename`` dell'URL finale, se presente."""
-    names = parse_qs(urlsplit(str(response.url)).query).get("filename")
+    names = parse_qs(urlsplit(response.url).query).get("filename")
     raw = names[0] if names else f"episode_{label}.mp4"
     return re.sub(r"[^\w.-]", "", raw, flags=re.ASCII) or f"episode_{label}.mp4"
 
@@ -67,12 +68,13 @@ def fetch_file(link: str, label: str, folder: Path, report: Callable[[float], No
     """Scarica un episodio in ``folder``; ``report`` riceve la percentuale."""
     for attempt in range(1, settings.DOWNLOAD_ATTEMPTS + 1):
         try:
-            with httpx.stream(
+            # Il cookie del sito non va ai server dei video: browser_headers()
+            # senza site=True non lo aggiunge.
+            with curl.Session(impersonate=IMPERSONATE) as session, session.stream(
                 "GET",
                 link,
                 headers=browser_headers(),
                 timeout=settings.STREAM_TIMEOUT,
-                follow_redirects=True,
             ) as response:
                 response.raise_for_status()
                 target = folder / file_name_for(response, label)
@@ -81,7 +83,7 @@ def fetch_file(link: str, label: str, folder: Path, report: Callable[[float], No
 
                 written = 0
                 with target.open("wb") as sink:
-                    for chunk in response.iter_bytes(settings.CHUNK_SIZE):
+                    for chunk in response.iter_content(chunk_size=settings.CHUNK_SIZE):
                         sink.write(chunk)
                         written += len(chunk)
                         if size:
@@ -91,7 +93,7 @@ def fetch_file(link: str, label: str, folder: Path, report: Callable[[float], No
                 raise OSError("il server ha restituito un file vuoto")
             return target
 
-        except httpx.HTTPError as error:
+        except RequestException as error:
             if attempt == settings.DOWNLOAD_ATTEMPTS:
                 log.error("Episodio %s: download fallito (%s)", label, type(error).__name__)
                 raise

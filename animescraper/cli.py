@@ -14,11 +14,12 @@ import re
 import sys
 from pathlib import Path
 
+from curl_cffi.requests.exceptions import HTTPError, RequestException
 from rich.console import Console
 
 from animescraper import __version__, settings
 from animescraper.catalog import Selection, build_queue, parse_show
-from animescraper.net import AccessDenied, get_html
+from animescraper.net import AccessDenied, get_html, redact
 from animescraper.transfer import download_all
 
 log = logging.getLogger("animescraper")
@@ -115,4 +116,13 @@ def run() -> None:
             asyncio.run(grab_queue_file(args.custom_path))
     except AccessDenied as denied:
         log.error("%s", denied)
+        sys.exit(1)
+    except HTTPError as error:
+        log.error(
+            "%s: il sito ha risposto HTTP %d",
+            redact(error.response.url), error.response.status_code,
+        )
+        sys.exit(1)
+    except RequestException as error:
+        log.error("Errore di rete: %s", error)
         sys.exit(1)
