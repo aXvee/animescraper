@@ -2,12 +2,12 @@ docker build -t animescraper .
 
 # Una serie, episodi 1-13
 docker run --rm -it \
-  -v "/mnt/d/Downloads/anime:/downloads" \
+  -v "/mnt/d/Downloads/animeunity:/downloads/Downloads" \
   animescraper \
   https://animeunity.cv/anime/4304-tokyo-revengers-christmas-showdown --start 1 --end 13
 
 # Tutte le serie elencate in URLs.txt
 docker run --rm -it \
   -v "$(pwd)/URLs.txt:/app/URLs.txt" \
-  -v "/mnt/d/Downloads/anime:/downloads" \
+  -v "/mnt/d/Downloads/animeunity:/downloads/Downloads" \
   animescraper
