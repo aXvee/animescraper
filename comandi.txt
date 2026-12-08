@@ -24,7 +24,16 @@ docker run --rm -it --network host --env-file .env -e ANIMESCRAPER_PAUSE=5-10 \
   animescraper \
   https://animeunity.cv/anime/4304-tokyo-revengers-christmas-showdown
 
+# Solo audio italiano: gli episodi senza video ITA vengono saltati (e segnalati).
+# Spesso la versione doppiata è una scheda a parte, con "(ITA)" nel titolo:
+# in quel caso usa il suo URL.
+docker run --rm -it --network host --env-file .env \
+  -v "/mnt/d/Downloads/animeunity:/downloads/Downloads" \
+  animescraper \
+  <url della serie> --language ita
 
+# IP che vede il sito (riga ip=): aprilo in Firefox. Con i ":" è IPv6,
+# allora in .env serve ANIMESCRAPER_IP=6.
 https://animeunity.cv/cdn-cgi/trace
 # Se compare "Cloudflare chiede di nuovo la verifica": il cookie è scaduto.
 # Apri il sito in Firefox, F12 > Rete > F5 > prima richiesta > Intestazioni

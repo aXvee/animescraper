@@ -15,6 +15,7 @@ import time
 from http import HTTPStatus
 from urllib.parse import urlsplit
 
+from curl_cffi import CurlOpt
 from curl_cffi import requests as curl
 from curl_cffi.requests.exceptions import HTTPError, RequestException
 
@@ -26,6 +27,14 @@ log = logging.getLogger(__name__)
 # impronta TLS e user-agent si contraddicono.
 _ua = settings.USER_AGENT or ""
 IMPERSONATE = "chrome" if "Chrome/" in _ua and "Firefox/" not in _ua else "firefox"
+
+# Opzioni curl per le richieste al sito: con ANIMESCRAPER_IP si forza IPv4 o
+# IPv6 (CURL_IPRESOLVE_V4 = 1, CURL_IPRESOLVE_V6 = 2). I download dei video non
+# le usano: vanno ad altri server, che potrebbero non avere IPv6.
+SITE_CURL_OPTIONS = (
+    {CurlOpt.IPRESOLVE: 2 if settings.IP_VERSION == "6" else 1}
+    if settings.IP_VERSION else {}
+)
 
 
 def browser_headers(*, site: bool = False, **extra: str) -> dict[str, str]:
@@ -80,6 +89,7 @@ def _block_details(response: curl.Response) -> str:
         f"\n  Browser imitato: {IMPERSONATE}"
         f"\n  User-Agent: {settings.USER_AGENT or 'quello di ' + IMPERSONATE}"
         f"\n  Cookie: {'impostato' if settings.COOKIE else 'non impostato'}"
+        f"\n  ANIMESCRAPER_IP: {settings.IP_VERSION or 'non impostato (IPv4 o IPv6, sceglie il sistema)'}"
     )
 
 
@@ -129,6 +139,7 @@ def get_html(url: str) -> tuple[str, str]:
         impersonate=IMPERSONATE,
         headers=browser_headers(site=True),
         timeout=settings.PAGE_TIMEOUT,
+        curl_options=SITE_CURL_OPTIONS,
     )
     log.info("GET %s: HTTP %d", redact(url), response.status_code)
     _deny_if_blocked(response, url)
@@ -153,6 +164,7 @@ class JsonApi:
             impersonate=IMPERSONATE,
             headers=browser_headers(site=True, Accept="application/json"),
             timeout=(10.0, settings.API_TIMEOUT),
+            curl_options=SITE_CURL_OPTIONS,
         )
         self._slots = asyncio.Semaphore(settings.API_CONCURRENCY)
 

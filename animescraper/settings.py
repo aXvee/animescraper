@@ -53,3 +53,10 @@ def _cookie(raw: str) -> str | None:
 
 
 COOKIE = _cookie(os.environ.get("ANIMESCRAPER_COOKIE", ""))
+
+# Versione di IP per le richieste al sito: "6", "4" o vuoto (sceglie il sistema).
+# Il cookie vale solo dall'IP del browser: se il browser esce in IPv6 serve "6",
+# altrimenti a volte la connessione parte in IPv4 con un altro indirizzo.
+IP_VERSION = os.environ.get("ANIMESCRAPER_IP", "").strip() or None
+if IP_VERSION not in (None, "4", "6"):
+    raise SystemExit(f"ANIMESCRAPER_IP={IP_VERSION!r} non valido: usa 4, 6 o lascialo vuoto")

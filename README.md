@@ -16,7 +16,7 @@ Serve Python 3.10 o più recente.
 ## Uso
 
 ```bash
-python3 -m animescraper <url> [--start N] [--end N] [--episodes LISTA] [--custom-path DIR]
+python3 -m animescraper <url> [--start N] [--end N] [--episodes LISTA] [--language LINGUA] [--custom-path DIR]
 ```
 
 - `<url>`: la pagina della serie o di un suo episodio. La lingua dell'episodio
@@ -25,6 +25,9 @@ python3 -m animescraper <url> [--start N] [--end N] [--episodes LISTA] [--custom
   anche da soli.
 - `--episodes`: episodi specifici, separati da virgole o spazi
   (`--episodes 3,7,12` oppure `--episodes 3 7 12`).
+- `--language`: scarica solo i video in quella lingua (es. `ita`, `jpn`); gli
+  episodi che non ce l'hanno vengono saltati e segnalati. Su AnimeUnity la
+  versione doppiata è spesso una scheda separata, con "(ITA)" nel titolo.
 - `--custom-path`: i file vanno in `DIR/Downloads/<titolo>`. Senza questa
   opzione vanno in `./Downloads/<titolo>`.
 
@@ -91,7 +94,8 @@ browser:
 Il cookie vale solo con lo stesso user-agent e lo stesso indirizzo IP del
 browser. Controlla l'IP del browser aprendo `https://<sito>/cdn-cgi/trace`
 (riga `ip=`): se è IPv6 (contiene `:`), con Docker Desktop aggiungi
-`--network host`, altrimenti il container esce in IPv4 con un indirizzo diverso:
+`--network host` e metti `ANIMESCRAPER_IP=6` in `.env`, altrimenti il programma
+può uscire in IPv4, con un indirizzo diverso da quello del cookie:
 
 ```bash
 docker run --rm -it --network host --env-file .env -v "$PWD/out:/downloads" animescraper <url>

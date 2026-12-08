@@ -49,6 +49,7 @@ class Selection:
     numbers: frozenset[float] | None = None
     start: int | None = None
     end: int | None = None
+    language: str | None = None  # es. "ita"; None = lingua della pagina aperta
 
 
 def parse_show(page_url: str, html: str) -> Show:
@@ -115,13 +116,30 @@ def select(episodes: list[Episode], wanted: Selection) -> list[Episode]:
     ]
 
 
-async def download_link(api: JsonApi, show: Show, episode: Episode) -> str | None:
+def pick_video(show: Show, episode: Episode, language: str | None) -> dict | None:
+    """Video dell'episodio nella lingua voluta.
+
+    Con ``language`` esplicita accetta solo quella lingua; altrimenti preferisce
+    la lingua della pagina aperta e, se manca, prende il primo video.
+    """
+    wanted = language or show.language
+    video = next((v for v in episode.videos if v.get("language") == wanted), None)
+    if video is not None or language:
+        return video
+    return episode.videos[0] if episode.videos else None
+
+
+async def download_link(
+    api: JsonApi, show: Show, episode: Episode, language: str | None = None,
+) -> str | None:
     """Link di download dell'episodio alla qualità più alta disponibile."""
-    video = next(
-        (v for v in episode.videos if v.get("language") == show.language),
-        episode.videos[0] if episode.videos else None,
-    )
+    video = pick_video(show, episode, language)
     if video is None:
+        available = ", ".join(sorted({v.get("language") or "?" for v in episode.videos}))
+        log.warning(
+            "Episodio %s: nessun video%s (disponibili: %s)",
+            episode.label, f" in {language}" if language else "", available or "nessuno",
+        )
         return None
 
     offers = await api.get(f"/api/episodes/{episode.episode_id}/downloads")
@@ -131,6 +149,7 @@ async def download_link(api: JsonApi, show: Show, episode: Episode) -> str | Non
         for rendition in offer["renditions"]
     ]
     if not qualities:
+        log.warning("Episodio %s: nessun video scaricabile", episode.label)
         return None
     return f"{show.origin}/episode-videos/{video['id']}/download?quality={max(qualities)}"
 
@@ -140,13 +159,17 @@ async def build_queue(show: Show, wanted: Selection) -> list[tuple[str, str]]:
     async with JsonApi(show.origin) as api:
         episodes = await list_episodes(api, show)
         chosen = select(episodes, wanted)
-        log.info("Selezionati %d episodi su %d", len(chosen), len(episodes))
-        links = await asyncio.gather(*(download_link(api, show, ep) for ep in chosen))
+        log.info(
+            "Selezionati %d episodi su %d, lingua %s",
+            len(chosen), len(episodes), wanted.language or show.language or "non indicata",
+        )
+        links = await asyncio.gather(
+            *(download_link(api, show, ep, wanted.language) for ep in chosen),
+        )
 
     queue = []
     for episode, link in zip(chosen, links):
         if link is None:
-            log.warning("Episodio %s: nessun video scaricabile", episode.label)
             continue
         log.info("Episodio %s in coda", episode.label)
         queue.append((episode.label, link))
