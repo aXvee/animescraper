@@ -116,42 +116,46 @@ def select(episodes: list[Episode], wanted: Selection) -> list[Episode]:
     ]
 
 
-def pick_video(show: Show, episode: Episode, language: str | None) -> dict | None:
-    """Video dell'episodio nella lingua voluta.
+def pick_offer(
+    show: Show, episode: Episode, offers: list[dict], language: str | None,
+) -> dict | None:
+    """Download dell'episodio nella lingua voluta, tra quelli offerti dal sito.
+
+    Si sceglie tra i download e non tra i video dell'episodio: il sito marca
+    alcuni video come nascosti (es. il doppiaggio ITA, quando il lettore mostra
+    il giapponese) ma li offre comunque da scaricare.
 
     Con ``language`` esplicita accetta solo quella lingua; altrimenti preferisce
-    la lingua della pagina aperta e, se manca, prende il primo video.
+    la lingua della pagina aperta e, se manca, un video visibile dell'episodio.
     """
     wanted = language or show.language
-    video = next((v for v in episode.videos if v.get("language") == wanted), None)
-    if video is not None or language:
-        return video
-    return episode.videos[0] if episode.videos else None
+    offer = next((o for o in offers if o.get("language") == wanted), None)
+    if offer is not None or language:
+        return offer
+    visible = {video["id"] for video in episode.videos}
+    return next((o for o in offers if o["id"] in visible), offers[0] if offers else None)
 
 
 async def download_link(
     api: JsonApi, show: Show, episode: Episode, language: str | None = None,
 ) -> str | None:
     """Link di download dell'episodio alla qualità più alta disponibile."""
-    video = pick_video(show, episode, language)
-    if video is None:
-        available = ", ".join(sorted({v.get("language") or "?" for v in episode.videos}))
+    offers = [
+        offer
+        for offer in await api.get(f"/api/episodes/{episode.episode_id}/downloads")
+        if offer.get("renditions")
+    ]
+    offer = pick_offer(show, episode, offers, language)
+    if offer is None:
+        available = ", ".join(sorted({o.get("language") or "?" for o in offers}))
         log.warning(
-            "Episodio %s: nessun video%s (disponibili: %s)",
-            episode.label, f" in {language}" if language else "", available or "nessuno",
+            "Episodio %s: nessun video scaricabile%s (lingue disponibili: %s)",
+            episode.label, f" in {language}" if language else "", available or "nessuna",
         )
         return None
 
-    offers = await api.get(f"/api/episodes/{episode.episode_id}/downloads")
-    qualities = [
-        rendition["quality"]
-        for offer in offers if offer["id"] == video["id"]
-        for rendition in offer["renditions"]
-    ]
-    if not qualities:
-        log.warning("Episodio %s: nessun video scaricabile", episode.label)
-        return None
-    return f"{show.origin}/episode-videos/{video['id']}/download?quality={max(qualities)}"
+    quality = max(rendition["quality"] for rendition in offer["renditions"])
+    return f"{show.origin}/episode-videos/{offer['id']}/download?quality={quality}"
 
 
 async def build_queue(show: Show, wanted: Selection) -> list[tuple[str, str]]:
